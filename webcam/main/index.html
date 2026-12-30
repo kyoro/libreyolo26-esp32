@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<!-- Copyright 2026 Kyosuke Inoue. SPDX-License-Identifier: Apache-2.0 -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LibreYOLO26 on ESP32-P4</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: dark; font: 15px/1.5 system-ui, sans-serif; }
+  body { margin: 0 auto; padding: 16px; max-width: 960px; background: #14171a; color: #e8eaec; }
+  header { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline; margin-bottom: 12px; }
+  h1 { font-size: 18px; margin: 0; }
+  #state { color: #9aa3ab; }
+  canvas { display: block; width: 100%; background: #000; border-radius: 8px; aspect-ratio: 4 / 3; }
+  #stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 12px; margin: 14px 0; }
+  #stats div { color: #9aa3ab; font-size: 13px; }
+  #stats b { display: block; color: #e8eaec; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px 28px; }
+  label { display: flex; align-items: center; gap: 8px; }
+  output { min-width: 3em; font-variant-numeric: tabular-nums; }
+  #list { min-height: 3em; margin: 14px 0; }
+</style>
+<header><h1>LibreYOLO26n on ESP32-P4</h1><span id="state">Connecting…</span></header>
+<canvas id="view" width="640" height="480"></canvas>
+<div id="stats">
+  <div><b id="vfps">–</b>Video fps</div>
+  <div><b id="dfps">–</b>Detection fps</div>
+  <div><b id="ms">–</b>Inference time</div>
+  <div><b id="count">–</b>Objects</div>
+</div>
+<div class="controls">
+  <label>Threshold <input id="thr" type="range" min="0.25" max="0.9" step="0.05" value="0.4"><output id="thrv">40%</output></label>
+  <label><input id="sync" type="checkbox"> Keep boxes and video in step (video slows to the detection rate)</label>
+</div>
+<p id="list"></p>
+<script>
+const NAMES = 'person,bicycle,car,motorcycle,airplane,bus,train,truck,boat,traffic light,fire hydrant,stop sign,parking meter,bench,bird,cat,dog,horse,sheep,cow,elephant,bear,zebra,giraffe,backpack,umbrella,handbag,tie,suitcase,frisbee,skis,snowboard,sports ball,kite,baseball bat,baseball glove,skateboard,surfboard,tennis racket,bottle,wine glass,cup,fork,knife,spoon,bowl,banana,apple,sandwich,orange,broccoli,carrot,hot dog,pizza,donut,cake,chair,couch,potted plant,bed,dining table,toilet,tv,laptop,mouse,remote,keyboard,cell phone,microwave,oven,toaster,sink,refrigerator,book,clock,vase,scissors,teddy bear,hair drier,toothbrush'.split(',');
+const $ = id => document.getElementById(id), view = $('view'), ctx = view.getContext('2d');
+const color = c => `hsl(${c * 137.5 % 360} 85% 62%)`;
+let det = null, frames = new Map(), shown = null, newest = 0, ticks = [];
+
+function draw() {
+  if (!shown) return;
+  if (view.width !== shown.width || view.height !== shown.height) {
+    view.width = shown.width; view.height = shown.height;
+    view.style.aspectRatio = `${shown.width} / ${shown.height}`;
+  }
+  ctx.drawImage(shown, 0, 0);
+  if (!det) return;
+  const list = det.det.filter(d => d[1] >= +$('thr').value);
+  ctx.lineWidth = 3; ctx.font = '600 16px system-ui, sans-serif'; ctx.textBaseline = 'top';
+  for (const [c, s, x1, y1, x2, y2] of list) {
+    const text = `${NAMES[c]} ${Math.round(s * 100)}%`, y = Math.max(0, y1 - 22);
+    ctx.strokeStyle = ctx.fillStyle = color(c);
+    ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    ctx.fillRect(x1 - 1.5, y, ctx.measureText(text).width + 10, 22);
+    ctx.fillStyle = '#000'; ctx.fillText(text, x1 + 4, y + 3);
+  }
+  const n = {};
+  for (const d of list) n[NAMES[d[0]]] = (n[NAMES[d[0]]] || 0) + 1;
+  $('count').textContent = list.length;
+  $('list').textContent = Object.entries(n).map(([k, v]) => `${k} × ${v}`).join(', ');
+}
+
+async function onFrame(buf) {
+  const seq = new DataView(buf).getUint32(0, true);
+  let img;
+  try { img = await createImageBitmap(new Blob([new Uint8Array(buf, 4)], {type: 'image/jpeg'})); } catch { return; }
+  ticks.push(performance.now());
+  frames.set(seq, img);
+  for (const [k, v] of frames) if (frames.size > 40) { frames.delete(k); if (v !== shown) v.close(); }
+  if (seq < newest && newest - seq < 100) return;
+  newest = seq;
+  if (!$('sync').checked) { shown = img; draw(); }
+}
+
+function onDetections(text) {
+  det = JSON.parse(text);
+  if ($('sync').checked && frames.has(det.seq)) shown = frames.get(det.seq);
+  $('dfps').textContent = det.fps.toFixed(1);
+  $('ms').textContent = `${Math.round(det.ms.model)} ms`;
+  draw();
+}
+
+function connect() {
+  const ws = new WebSocket(`ws://${location.host}/ws`);
+  let last = performance.now();
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => $('state').textContent = 'Connected. Waiting for video';
+  ws.onmessage = e => {
+    last = performance.now();
+    $('state').textContent = 'Live';
+    typeof e.data === 'string' ? onDetections(e.data) : onFrame(e.data);
+  };
+  const timer = setInterval(() => {
+    if (performance.now() - last > 4000) $('state').textContent = 'No video. Check the camera';
+    if (performance.now() - last > 15000) ws.close();
+  }, 1000);
+  ws.onclose = () => { clearInterval(timer); $('state').textContent = 'Disconnected. Reconnecting…'; setTimeout(connect, 1500); };
+}
+setInterval(() => {
+  const now = performance.now();
+  ticks = ticks.filter(t => now - t < 3000);
+  $('vfps').textContent = (ticks.length / 3).toFixed(1);
+}, 500);
+$('thr').oninput = () => { $('thrv').textContent = `${Math.round($('thr').value * 100)}%`; draw(); };
+connect();
+</script>
+</html>

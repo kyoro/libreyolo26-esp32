@@ -1,0 +1,5 @@
+# For models that carry test vectors (quantize.py --test-values). Holds two at a time.
+# Name, Type, SubType, Offset, Size
+factory, app,  factory, 0x10000, 2816K
+m320,    data, spiffs,  ,        5120K
+m640,    data, spiffs,  ,        7680K

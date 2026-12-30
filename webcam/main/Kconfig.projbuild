@@ -1,0 +1,11 @@
+menu "LibreYOLO26 webcam"
+    config WEBCAM_WIFI_SSID
+        string "WiFi name"
+        default ""
+    config WEBCAM_WIFI_PASSWORD
+        string "WiFi password"
+        default ""
+    config WEBCAM_HOSTNAME
+        string "Name on the network (NAME.local)"
+        default "libreyolo"
+endmenu

@@ -1,0 +1,5 @@
+# Name, Type, SubType, Offset, Size
+factory, app,  factory, 0x10000, 2816K
+m320,    data, spiffs,  ,        4096K
+m416,    data, spiffs,  ,        4096K
+m640,    data, spiffs,  ,        4096K

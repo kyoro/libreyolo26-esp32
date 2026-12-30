@@ -1,0 +1,4 @@
+# Name, Type, SubType, Offset, Size
+nvs,     data, nvs,     0xA000,  24K
+factory, app,  factory, 0x10000, 4M
+m320,    data, spiffs,  ,        4096K

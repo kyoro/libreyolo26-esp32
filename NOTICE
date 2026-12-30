@@ -1,0 +1,125 @@
+libreyolo26-esp32
+Copyright 2026 Kyosuke Inoue
+
+An unofficial port of LibreYOLO26 to the ESP32-P4. Licensed under the Apache
+License, Version 2.0 (see LICENSE), except where noted below.
+
+This product includes work from the projects below.
+
+LibreYOLO26
+  https://github.com/LibreYOLO/libreyolo26
+  Copyright (c) 2026 Xuban Ceccon. Apache License, Version 2.0.
+  Used:
+  - The LibreYOLO26n weights, from https://huggingface.co/LibreYOLO/LibreYOLO26n.
+    CHANGED: models/*.espdl are derived from them. The graph ends at the six raw
+    head outputs, the first convolution is padded from 24 to 32 channels with
+    zeros, and the weights are quantized to INT8 (six output layers to INT16)
+    and tuned during quantization. See models/README.md.
+  - The photo assets/source/img/gug_base.jpg, taken by the LibreYOLO26 maintainer.
+    CHANGED: benchmark/main/demo.jpg is scaled down. results/detections.jpg and
+    assets/thumbnail.jpg show it with detection boxes drawn on top.
+  The NOTICE file of LibreYOLO26 is copied in full at the end of this file.
+
+LibreYOLO (Python library)
+  https://github.com/LibreYOLO/libreyolo
+  Copyright (c) 2024 Libre YOLO Contributors. MIT License,
+  see licenses/libreyolo-LICENSE.txt.
+  Used: tools/common.py follows its letterboxing and box decoding.
+
+ESP-DL
+  https://github.com/espressif/esp-dl
+  Copyright (c) 2021 Espressif Systems (Shanghai) Co., Ltd. MIT License,
+  see licenses/esp-dl-LICENSE.txt.
+  Used: common/libreyolo26.cpp follows the structure of its YOLO11 postprocessor.
+
+ESP-IDF USB Host UVC class driver
+  https://github.com/espressif/esp-usb
+  Copyright Espressif Systems (Shanghai) CO LTD. Apache License, Version 2.0.
+  Used: webcam/main/camera.cpp follows its basic_uvc_stream example.
+
+The build downloads further components from the ESP Component Registry. They are
+not part of this repository and have their own licenses, see the README.
+
+===============================================================================
+NOTICE of LibreYOLO26, copied unchanged from
+https://github.com/LibreYOLO/libreyolo26/blob/47873d71d1b95d3c06532a5bb1ac725984bb1e7c/NOTICE
+File paths in it refer to that repository. Most of the code it lists is used to
+train the models and is not contained here.
+===============================================================================
+
+LibreYOLO26
+Copyright (c) 2026 Xuban Ceccon
+
+This product includes software from the projects below.
+
+D-FINE
+  https://github.com/Peterande/D-FINE
+  Copyright (c) 2024 The D-FINE Authors. Apache License, Version 2.0.
+  Used: the weights dfine_{s,m,l,x}_obj365.pth, where the training of the
+  detection backbones starts.
+
+PaddleClas
+  https://github.com/PaddlePaddle/PaddleClas
+  Copyright (c) PaddlePaddle Authors. Apache License, Version 2.0.
+  The original authors of HGNetv2 and its ImageNet weights.
+
+timm
+  https://github.com/huggingface/pytorch-image-models
+  Copyright 2019 Ross Wightman. Apache License, Version 2.0.
+  The PyTorch version of HGNetv2 that our code loads, with the converted
+  weights. Also used in src/ly26/attention.py, adapted from levit.py (Copyright (c) 2015-present
+  Facebook, Inc.) and twins.py (Copyright (c) 2021 Meituan).
+
+LibreYOLO
+  https://github.com/LibreYOLO/libreyolo
+  Copyright (c) 2024 Libre YOLO Contributors. MIT License, below.
+  Used in src/ly26/core.py: recomputing batch normalization statistics,
+  ported from libreyolo/training/precise_bn.py (commit 0a16e550).
+
+OpenMMLab MMDetection and MMRotate
+  https://github.com/open-mmlab/mmdetection
+  https://github.com/open-mmlab/mmrotate
+  Copyright (c) OpenMMLab. Apache License, Version 2.0.
+  Used in src/ly26/boxes.py: the grid of cells, and the steps between
+  distances and boxes.
+
+TensorFlow TPU models
+  https://github.com/tensorflow/tpu/tree/master/models/official/detection
+  Copyright 2019 The TensorFlow Authors. Apache License, Version 2.0.
+  Used in src/ly26/augment.py (copy_paste): how objects are chosen and
+  how hidden ones are handled, changed to work on outlines with numpy and OpenCV.
+
+OpenMMLab MMPose (RTMO)
+  https://github.com/open-mmlab/mmpose
+  Copyright (c) OpenMMLab. Apache License, Version 2.0.
+  Used in src/ly26/tasks/pose.py (FusedSkeletonGAU, DynamicCoordinateClassifier,
+  MLECCLoss, FocalHeatmapLoss): Dynamic Coordinate Classification (DCC) head and
+  training losses, adapted for single-stage TensorRT-fusable keypoint estimation.
+
+Muon
+  https://github.com/KellerJordan/Muon
+  Copyright (c) 2024 Keller Jordan. MIT License, below.
+  Used in src/ly26/core.py and src/ly26/tasks/train_cls.py (MuAdamW): the
+  orthogonalized update, changed to run in batches and combined with AdamW.
+
+Photo in assets/source/img/gug_base.jpg: taken by the maintainer.
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

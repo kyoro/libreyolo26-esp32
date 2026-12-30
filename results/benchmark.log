@@ -1,0 +1,14 @@
+RESULT image 640x498
+RESULT m320 selftest=SKIPPED(no vectors in model)
+RESULT m320 internal_kb=128 load_ms=251 psram_kb=4614 sram_kb=164
+RESULT m320 pre_ms=5.1 single_ms=378.2 dual_ms=280.0 post_ms=3.7
+DET m320 cls=0 score=0.761 box=344,32,639,251
+RESULT m416 selftest=SKIPPED(no vectors in model)
+RESULT m416 internal_kb=128 load_ms=256 psram_kb=5373 sram_kb=164
+RESULT m416 pre_ms=7.8 single_ms=672.3 dual_ms=507.8 post_ms=6.2
+DET m416 cls=0 score=0.673 box=347,31,636,251
+RESULT m640 selftest=SKIPPED(no vectors in model)
+RESULT m640 internal_kb=128 load_ms=270 psram_kb=8414 sram_kb=164
+RESULT m640 pre_ms=12.7 single_ms=1684.4 dual_ms=1304.3 post_ms=14.3
+DET m640 cls=0 score=0.806 box=343,28,637,255
+DONE
