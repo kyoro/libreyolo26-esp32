@@ -14,10 +14,10 @@ from esp_ppq.api import espdl_quantize_onnx, get_target_platform
 from esp_ppq.core import TargetPlatform
 from esp_ppq.api.espdl_interface import generate_test_value
 
-from common import load
+from common import load, parse_size
 
 p = argparse.ArgumentParser()
-p.add_argument("onnx"), p.add_argument("out"), p.add_argument("calib"), p.add_argument("size", type=int)
+p.add_argument("onnx"), p.add_argument("out"), p.add_argument("calib"), p.add_argument("size", type=parse_size)
 p.add_argument("--algo", default="percentile")
 p.add_argument("--int16", default="", help="comma separated op names, or 'heads'")
 p.add_argument("--eq", type=int, default=0, help="cross-layer equalization iterations")
@@ -52,7 +52,7 @@ if a.tqt:
 
 graph = espdl_quantize_onnx(
     onnx_import_file=a.onnx, espdl_export_file=a.out, calib_dataloader=batches, calib_steps=len(batches),
-    input_shape=[1, 3, a.size, a.size], inputs=[batches[0]], target="esp32p4", num_of_bits=8,
+    input_shape=[1, 3, *a.size], inputs=[batches[0]], target="esp32p4", num_of_bits=8,
     setting=s, device="cpu", error_report=False, skip_export=True, verbose=0,
 )
 # Exporting rewrites the graph, so keep a copy for evaluate.py first.

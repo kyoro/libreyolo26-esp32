@@ -11,19 +11,26 @@ STRIDES = (8, 16, 32)
 OUTPUTS = ["box0", "box1", "box2", "score0", "score1", "score2"]
 
 
-def letterbox(rgb: np.ndarray, size: int):
+def parse_size(text: str):
+    """"320" is a square, "192x256" is height x width. Returns (height, width)."""
+    h, _, w = text.partition("x")
+    return int(h), int(w or h)
+
+
+def letterbox(rgb: np.ndarray, size):
+    H, W = size
     h, w = rgb.shape[:2]
-    r = min(size / h, size / w)
+    r = min(H / h, W / w)
     nh, nw = max(1, round(h * r)), max(1, round(w * r))
-    left, top = (size - nw) // 2, (size - nh) // 2
+    left, top = (W - nw) // 2, (H - nh) // 2
     if (nh, nw) != (h, w):
         rgb = cv2.resize(rgb, (nw, nh), interpolation=cv2.INTER_LINEAR)
-    canvas = np.full((size, size, 3), 114, np.uint8)
+    canvas = np.full((H, W, 3), 114, np.uint8)
     canvas[top : top + nh, left : left + nw] = rgb
     return canvas, r, left, top
 
 
-def load(path, size: int):
+def load(path, size):
     """Returns CHW float32 in [0, 1] and (ratio, left, top, height, width)."""
     rgb = cv2.imread(str(path), cv2.IMREAD_COLOR)[..., ::-1]
     canvas, r, left, top = letterbox(rgb, size)

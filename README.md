@@ -38,16 +38,27 @@ Measured on 2026-12-30 with [`benchmark/`](benchmark) on an ESP32-P4 rev v3.2 at
 
 <sub>Boxes computed on the board. Photo: LibreYOLO26 maintainer, Apache-2.0. The picture at the top is an illustration that uses the 320 px result.</sub>
 
-**USB camera and web page** (`webcam/`, 320 px model, 640 × 480 MJPEG, one browser):
+**USB camera and web page** (`webcam/`, 640 × 480 MJPEG at about 29 fps):
 
-| | |
-|:--|--:|
-| Camera | about 29 fps |
-| Video in the browser | about 20 fps |
-| Detection | about 2.7 per second |
-| JPEG decode / pre / inference / post | 4 / 5 / about 350 / 4 ms |
+| Model | Detection | JPEG decode / pre / inference / post |
+|:--|--:|--:|
+| 80 COCO classes, 320 × 320 | about 2.5 per second | 4 / 33 / about 350 / 4 ms |
+| **Person and bird, 256 × 192** | **about 5.4 per second** | 4 / 25 / about 160 / 0.1 ms |
 
-Inference is slower than in the benchmark because USB and WiFi share the CPU and the PSRAM. The browser and detection figures were taken before the ESP32-C6 firmware was [updated](docs/update-c6.md) and depend on your network.
+Inference is slower than in the benchmark because USB and WiFi share the CPU and the PSRAM. These figures come from the serial log. An earlier version sent about 20 fps of video to one browser, which depends on your network.
+
+## Fewer classes, faster
+
+If you only need a few classes, a model trained for them keeps more accuracy at a small input. This repository includes one for **person and bird**. To use it, run `idf.py menuconfig` in `webcam/`, choose *LibreYOLO26 webcam → Model → Only person and bird*, and flash.
+
+It has two changes: it was trained further on 19 000 COCO images with people and birds, and its input of 256 × 192 has the shape of the camera image, so nothing is spent on borders. On 1023 images of COCO val2017 (all 123 with birds that were not used for calibration, and 900 others), at 256 × 256 in float:
+
+| | Person AP50 | Bird AP50 | mAP 50-95 |
+|:--|--:|--:|--:|
+| Original weights, other classes removed | 59.3 | 33.4 | 28.9 |
+| **Trained on person and bird** | **62.9** | **38.0** | **31.3** |
+
+INT8 costs about 1 more point of mAP 50-95 (25.6 → 25.0 on the 217 images with the camera's 640 × 480 size). Small and distant birds are still often missed. [Train your own classes](#train-your-own-classes) shows how it was made.
 
 ## What you need
 
@@ -117,7 +128,8 @@ What made the difference, in case you port another model:
 3. **Quantize the six output layers to INT16 and tune (TQT).** At 320 px on 500 images, plain INT8 gave 31.1 mAP, this gave 33.6, and float gives 35.5.
 4. **Lend 128 KB of internal SRAM to the model.** Saves about 14 ms at 320 px. The webcam app does without, because USB and WiFi need that memory.
 5. **Run FreeRTOS at 1000 Hz.** At the default 100 Hz, `pdMS_TO_TICKS(5)` is 0. A polling task then took a whole core and detection fell to 0.9 per second.
-6. **Keep the TCP send buffer small.** With 64 KB the video paused for up to 1.6 s. 23 KB and a shorter retransmission timeout brought that down to 0.3 s.
+6. **Average pixels when shrinking the image.** ESP-DL picks one source pixel per output pixel. Averaging takes about 20 ms more and raised the person and bird model from 23.9 to 25.0 mAP.
+7. **Keep the TCP send buffer small.** With 64 KB the video paused for up to 1.6 s. 23 KB and a shorter retransmission timeout brought that down to 0.3 s.
 
 ## Rebuild the models
 
@@ -134,6 +146,23 @@ python tools/evaluate.py models/libreyolo26n_320_s8_p4.native 320 EVAL.txt insta
 
 We calibrated with 128 images for 320 px, 96 for 416 (`--n 96`) and 64 for 640 (`--n 64`). With `--test-values` the model carries a test vector and the benchmark compares the board with the simulation. Such files are larger and need `benchmark/partitions_verify.csv`.
 
+## Train your own classes
+
+This is how the person and bird model was made. Training took 48 minutes on an Apple M5 Pro. For other classes, adapt the choice of images in [`coco_subset.py`](tools/coco_subset.py), `--classes` and the list in [`detector.cpp`](webcam/main/detector.cpp).
+
+```bash
+# Environment 1
+python tools/coco_subset.py instances_train2017.json train2017/ DATASET
+python tools/train.py DATASET/data.yaml 256 20 person_bird
+python tools/export_onnx.py OUT_DIR 192x256 --weights runs/person_bird/weights/best.pt --classes 0,14 --name person_bird
+
+# Environment 2
+python tools/quantize.py OUT_DIR/person_bird_192x256.onnx models/libreyolo26n_person_bird_256x192_s8_p4.espdl CALIB.txt 192x256 --int16 heads --tqt 100
+python tools/evaluate.py models/libreyolo26n_person_bird_256x192_s8_p4.native 192x256 EVAL.txt instances_val2017.json --classes 0,14
+```
+
+The tools take sizes as height x width.
+
 ## Not tested
 
 Other boards and cameras, unplugging the camera while running, several viewers at once, runs of many hours, and the larger models and other tasks of LibreYOLO26.
@@ -147,7 +176,7 @@ This project is a small layer on top of other people's work. Thank you to:
 - The work LibreYOLO26 itself builds on: [PaddleClas](https://github.com/PaddlePaddle/PaddleClas) (HGNetv2), [timm](https://github.com/huggingface/pytorch-image-models), [D-FINE](https://github.com/Peterande/D-FINE), [MMDetection](https://github.com/open-mmlab/mmdetection), [MMRotate](https://github.com/open-mmlab/mmrotate), [MMPose](https://github.com/open-mmlab/mmpose), [Muon](https://github.com/KellerJordan/Muon), [TensorFlow TPU models](https://github.com/tensorflow/tpu), and the ideas of [YOLOX](https://arxiv.org/abs/2107.08430) and [YOLOv10](https://arxiv.org/abs/2405.14458)
 - **[Espressif](https://github.com/espressif)**, for [ESP-DL](https://github.com/espressif/esp-dl), [ESP-PPQ](https://github.com/espressif/esp-ppq), [ESP-IDF](https://github.com/espressif/esp-idf), the [USB UVC driver](https://github.com/espressif/esp-usb) and [ESP-Hosted](https://github.com/espressif/esp-hosted)
 - **[PPQ](https://github.com/OpenPPL/ppq)** by OpenPPL, which ESP-PPQ is based on
-- **[COCO](https://cocodataset.org)**, for the data used to calibrate and evaluate
+- **[COCO](https://cocodataset.org)**, for the data used to train, calibrate and evaluate
 - **[ONNX](https://github.com/onnx/onnx)**, [onnxsim](https://github.com/daquexian/onnx-simplifier) and [ONNX Runtime](https://github.com/microsoft/onnxruntime)
 
 If you use the model in your work, please cite LibreYOLO26:

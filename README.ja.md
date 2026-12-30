@@ -38,16 +38,27 @@ ESP32-P4 rev v3.2 (400 MHz、PSRAM 32 MB 250 MHz、Flash 16 MB) で、[`benchmar
 
 <sub>枠は実機の計算結果です。写真: LibreYOLO26 のメンテナー、Apache-2.0。冒頭の画像は、320 px の結果を使ったイメージ図です。</sub>
 
-**USB カメラと Web ページ** (`webcam/`、320 px モデル、640 × 480 MJPEG、ブラウザ 1 台):
+**USB カメラと Web ページ** (`webcam/`、640 × 480 MJPEG、約 29 fps):
 
-| | |
-|:--|--:|
-| カメラ | 約 29 fps |
-| ブラウザに届く映像 | 約 20 fps |
-| 検出 | 約 2.7 回/秒 |
-| JPEG デコード / 前処理 / 推論 / 後処理 | 4 / 5 / 約 350 / 4 ms |
+| モデル | 検出 | JPEG デコード / 前処理 / 推論 / 後処理 |
+|:--|--:|--:|
+| COCO 80 クラス、320 × 320 | 約 2.5 回/秒 | 4 / 33 / 約 350 / 4 ms |
+| **人と鳥、256 × 192** | **約 5.4 回/秒** | 4 / 25 / 約 160 / 0.1 ms |
 
-推論がベンチマークより遅いのは、USB と WiFi が CPU と PSRAM を分け合うためです。ブラウザの映像と検出の値は ESP32-C6 のファームを[更新](docs/update-c6.ja.md)する前のもので、ネットワークの状態によって変わります。
+推論がベンチマークより遅いのは、USB と WiFi が CPU と PSRAM を分け合うためです。この値はシリアルログのものです。以前の版では、ブラウザ 1 台に約 20 fps の映像が届きました (ネットワークの状態によって変わります)。
+
+## クラスを絞って速くする
+
+検出したいものが数種類なら、それ専用に学習したモデルのほうが、小さい入力でも精度を保てます。例として**人と鳥**のモデルを入れてあります。使うには、`webcam/` で `idf.py menuconfig` を実行し、*LibreYOLO26 webcam → Model → Only person and bird* を選んで書き込みます。
+
+変えたのは 2 点です。人と鳥を中心とする COCO の画像 19,000 枚で追加学習したことと、入力をカメラ画像と同じ縦横比の 256 × 192 にして、余白の計算をなくしたことです。COCO val2017 の 1023 枚 (較正に使っていない鳥の画像 123 枚すべてと、その他 900 枚)、256 × 256、float での精度は次のとおりです。
+
+| | 人 AP50 | 鳥 AP50 | mAP 50-95 |
+|:--|--:|--:|--:|
+| 元の重みからほかのクラスを除いたもの | 59.3 | 33.4 | 28.9 |
+| **人と鳥で学習したもの** | **62.9** | **38.0** | **31.3** |
+
+INT8 にすると mAP 50-95 がさらに 1 ポイントほど下がります (カメラと同じ 640 × 480 の 217 枚で 25.6 → 25.0)。小さい鳥や遠くの鳥は、まだよく見逃します。作り方は[自分のクラスで学習する](#自分のクラスで学習する)にあります。
 
 ## 必要なもの
 
@@ -117,7 +128,8 @@ Web サーバーには `/snapshot.jpg` (最新の画像) と `/detections` (最�
 3. **出力 6 層を INT16 にして調整する (TQT)。** 320 px、500 枚での mAP は、単純な INT8 が 31.1、この方法が 33.6、float が 35.5 でした。
 4. **内蔵 SRAM を 128 KB モデルに貸す。** 320 px で約 14 ms 速くなります。webcam アプリでは USB と WiFi がこのメモリを必要とするため、使っていません。
 5. **FreeRTOS を 1000 Hz にする。** 既定の 100 Hz では `pdMS_TO_TICKS(5)` が 0 になります。ポーリングするタスクがコアを 1 つ占有し、検出が 0.9 回/秒まで落ちました。
-6. **TCP の送信バッファを小さくする。** 64 KB では映像が最大 1.6 秒止まりました。23 KB にして再送の待ち時間も短くすると、0.3 秒に収まりました。
+6. **画像は画素を平均して縮小する。** ESP-DL は出力 1 画素につき元の 1 画素だけを拾います。平均すると約 20 ms 余分にかかりますが、人と鳥のモデルの mAP が 23.9 から 25.0 に上がりました。
+7. **TCP の送信バッファを小さくする。** 64 KB では映像が最大 1.6 秒止まりました。23 KB にして再送の待ち時間も短くすると、0.3 秒に収まりました。
 
 ## モデルを作り直す
 
@@ -134,6 +146,23 @@ python tools/evaluate.py models/libreyolo26n_320_s8_p4.native 320 EVAL.txt insta
 
 較正に使った画像は、320 px が 128 枚、416 px が 96 枚 (`--n 96`)、640 px が 64 枚 (`--n 64`) です。`--test-values` を付けるとモデルに照合用データが入り、ベンチマークが実機とシミュレーションを比べます。ファイルが大きくなるので `benchmark/partitions_verify.csv` を使ってください。
 
+## 自分のクラスで学習する
+
+人と鳥のモデルはこの手順で作りました。学習時間は Apple M5 Pro で 48 分です。ほかのクラスにするときは、[`coco_subset.py`](tools/coco_subset.py) の画像の選び方、`--classes`、[`detector.cpp`](webcam/main/detector.cpp) の一覧を変えてください。
+
+```bash
+# 環境 1
+python tools/coco_subset.py instances_train2017.json train2017/ DATASET
+python tools/train.py DATASET/data.yaml 256 20 person_bird
+python tools/export_onnx.py OUT_DIR 192x256 --weights runs/person_bird/weights/best.pt --classes 0,14 --name person_bird
+
+# 環境 2
+python tools/quantize.py OUT_DIR/person_bird_192x256.onnx models/libreyolo26n_person_bird_256x192_s8_p4.espdl CALIB.txt 192x256 --int16 heads --tqt 100
+python tools/evaluate.py models/libreyolo26n_person_bird_256x192_s8_p4.native 192x256 EVAL.txt instances_val2017.json --classes 0,14
+```
+
+ツールに渡すサイズは「高さx幅」です。
+
 ## 確認していないこと
 
 ほかのボードとカメラ、動作中のカメラの抜き差し、複数人での同時表示、長時間の連続動作、LibreYOLO26 の大きいモデルと検出以外のタスク。
@@ -147,7 +176,7 @@ python tools/evaluate.py models/libreyolo26n_320_s8_p4.native 320 EVAL.txt insta
 - LibreYOLO26 が土台にした成果: [PaddleClas](https://github.com/PaddlePaddle/PaddleClas) (HGNetv2)、[timm](https://github.com/huggingface/pytorch-image-models)、[D-FINE](https://github.com/Peterande/D-FINE)、[MMDetection](https://github.com/open-mmlab/mmdetection)、[MMRotate](https://github.com/open-mmlab/mmrotate)、[MMPose](https://github.com/open-mmlab/mmpose)、[Muon](https://github.com/KellerJordan/Muon)、[TensorFlow TPU models](https://github.com/tensorflow/tpu)、そして [YOLOX](https://arxiv.org/abs/2107.08430) と [YOLOv10](https://arxiv.org/abs/2405.14458) のアイデア
 - **[Espressif](https://github.com/espressif)**: [ESP-DL](https://github.com/espressif/esp-dl)、[ESP-PPQ](https://github.com/espressif/esp-ppq)、[ESP-IDF](https://github.com/espressif/esp-idf)、[USB UVC ドライバ](https://github.com/espressif/esp-usb)、[ESP-Hosted](https://github.com/espressif/esp-hosted) に。
 - OpenPPL の **[PPQ](https://github.com/OpenPPL/ppq)**: ESP-PPQ の元になったツールです。
-- **[COCO](https://cocodataset.org)**: 較正と評価に使ったデータに。
+- **[COCO](https://cocodataset.org)**: 学習、較正、評価に使ったデータに。
 - **[ONNX](https://github.com/onnx/onnx)**、[onnxsim](https://github.com/daquexian/onnx-simplifier)、[ONNX Runtime](https://github.com/microsoft/onnxruntime)
 
 モデルを研究などに使う場合は、LibreYOLO26 を引用してください。

@@ -14,7 +14,8 @@ LibreYOLO26
     CHANGED: models/*.espdl are derived from them. The graph ends at the six raw
     head outputs, the first convolution is padded from 24 to 32 channels with
     zeros, and the weights are quantized to INT8 (six output layers to INT16)
-    and tuned during quantization. See models/README.md.
+    and tuned during quantization. The person_bird model was also trained further
+    and has only two classes. See models/README.md.
   - The photo assets/source/img/gug_base.jpg, taken by the LibreYOLO26 maintainer.
     CHANGED: benchmark/main/demo.jpg is scaled down. results/detections.jpg and
     assets/thumbnail.jpg show it with detection boxes drawn on top.

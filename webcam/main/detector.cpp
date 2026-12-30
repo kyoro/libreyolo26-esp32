@@ -11,6 +11,14 @@
 
 static const char *TAG = "detector";
 
+#if CONFIG_WEBCAM_MODEL_PERSON_BIRD
+// The COCO number of each model output, which is what the web page expects.
+static const int CLASSES[] = {0, 14};
+#define COCO_CLASS(c) CLASSES[c]
+#else
+#define COCO_CLASS(c) (c)
+#endif
+
 static void detector_task(void *arg)
 {
     auto *model = (dl::Model *)arg;
@@ -28,7 +36,7 @@ static void detector_task(void *arg)
     size_t rgb_size = 0;
 
     FramePtr frame;
-    int64_t last = esp_timer_get_time();
+    int64_t last = esp_timer_get_time(), logged = last;
     float fps = 0;
     for (uint32_t version = 0, errors = 0;;) {
         if (!g_frame.get(frame, version)) {
@@ -57,7 +65,7 @@ static void detector_task(void *arg)
         const int64_t t1 = esp_timer_get_time();
         const dl::image::img_t img = {
             .data = rgb, .width = (uint16_t)info.width, .height = (uint16_t)info.height, .pix_type = dl::image::DL_IMAGE_PIX_TYPE_RGB888};
-        pre.preprocess(img);
+        preprocess_average(pre, img);
         const int64_t t2 = esp_timer_get_time();
         model->run(dl::RUNTIME_MODE_MULTI_CORE);
         const int64_t t3 = esp_timer_get_time();
@@ -74,11 +82,16 @@ static void detector_task(void *arg)
                  (t4 - t3) / 1e3f);
         std::string json = buf;
         for (const auto &r : post.get_result(info.width, info.height)) {
-            snprintf(buf, sizeof(buf), "%s[%d,%.3f,%d,%d,%d,%d]", json.back() == '[' ? "" : ",", r.category, r.score,
+            snprintf(buf, sizeof(buf), "%s[%d,%.3f,%d,%d,%d,%d]", json.back() == '[' ? "" : ",", COCO_CLASS(r.category), r.score,
                      r.box[0], r.box[1], r.box[2], r.box[3]);
             json += buf;
         }
         g_detections.set(json + "]}");
+        if (t4 - logged > 10'000'000) {
+            logged = t4;
+            ESP_LOGI(TAG, "%.1f detections/s: decode %.1f, pre %.1f, model %.1f, post %.1f ms", fps, (t1 - t0) / 1e3f, (t2 - t1) / 1e3f,
+                     (t3 - t2) / 1e3f, (t4 - t3) / 1e3f);
+        }
         frame.reset();
     }
 }
@@ -86,7 +99,7 @@ static void detector_task(void *arg)
 void detector_start()
 {
     // Everything in PSRAM: USB and WiFi need the fast SRAM, which would only save about 14 ms here.
-    auto *model = new dl::Model("m320", fbs::MODEL_LOCATION_IN_FLASH_PARTITION);
+    auto *model = new dl::Model("model", fbs::MODEL_LOCATION_IN_FLASH_PARTITION);
     model->minimize();
     // Lowest priority: camera and network interrupt it on both cores.
     xTaskCreatePinnedToCore(detector_task, "detector", 12 * 1024, model, 1, nullptr, 1);

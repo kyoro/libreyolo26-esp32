@@ -7,8 +7,64 @@
 #include "dl_math.hpp"
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 using dl::detect::result_t;
+
+void preprocess_average(dl::image::ImagePreprocessor &pre, const dl::image::img_t &img)
+{
+    dl::TensorBase *input = pre.get_model_input();
+    const int H = input->shape[1], W = input->shape[2];
+    const auto &last = pre.get_src_img();
+    // ESP-DL works out scale and borders and paints the borders. Inference reuses the memory
+    // of the input, so with borders this has to happen every time.
+    if (last.width != img.width || last.height != img.height || pre.get_border_left() || pre.get_border_top())
+        pre.preprocess(img);
+    const float sx = pre.get_resize_scale_x(true), sy = pre.get_resize_scale_y(true);
+    if (sx <= 1.f || sy <= 1.f || input->dtype != dl::DATA_TYPE_INT8) {
+        pre.preprocess(img);
+        return;
+    }
+    const int left = pre.get_border_left(), top = pre.get_border_top();
+    const int w = std::min<int>(W - left, lroundf(img.width / sx)), h = std::min<int>(H - top, lroundf(img.height / sy));
+
+    std::vector<uint16_t> sum(img.width * 3), x0(w), x1(w);
+    for (int x = 0; x < w; x++) {
+        x0[x] = std::min<int>(x * sx + 1e-3f, img.width - 1);
+        x1[x] = std::clamp<int>(ceilf((x + 1) * sx - 1e-3f), x0[x] + 1, img.width);
+    }
+    // Fixed-point factor per number of averaged pixels
+    std::vector<uint32_t> factor((ceilf(sx) + 1) * (ceilf(sy) + 1) + 1);
+    for (size_t n = 1; n < factor.size(); n++) factor[n] = ldexpf(65536.f / 255.f, -input->exponent) / n;
+    for (int y = 0; y < h; y++) {
+        const int y0 = std::min<int>(y * sy + 1e-3f, img.height - 1);
+        const int y1 = std::clamp<int>(ceilf((y + 1) * sy - 1e-3f), y0 + 1, img.height);
+        const int stride = img.width * 3, rows = y1 - y0;
+        const uint8_t *r0 = (const uint8_t *)img.data + y0 * stride, *r1 = r0 + stride, *r2 = r1 + stride;
+        uint16_t *acc = sum.data(), *const acc_end = acc + stride;
+        if (rows == 3) // one pass for the usual cases: 640x480 to 256x192 and to 320x240
+            while (acc != acc_end) *acc++ = *r0++ + *r1++ + *r2++;
+        else if (rows == 2)
+            while (acc != acc_end) *acc++ = *r0++ + *r1++;
+        else {
+            std::copy(r0, r0 + stride, acc);
+            for (int r = 1; r < rows; r++)
+                for (int i = 0; i < stride; i++) acc[i] += r0[r * stride + i];
+        }
+
+        int8_t *dst = (int8_t *)input->data + ((top + y) * W + left) * 3;
+        for (int x = 0; x < w; x++) {
+            const uint16_t *p = &sum[x0[x] * 3], *const end = &sum[0] + x1[x] * 3;
+            const uint32_t k = factor[(x1[x] - x0[x]) * rows];
+            uint32_t r = 0, g = 0, b = 0;
+            for (; p != end; p += 3) r += p[0], g += p[1], b += p[2];
+            dst[0] = std::min<uint32_t>((r * k + 32768) >> 16, 127);
+            dst[1] = std::min<uint32_t>((g * k + 32768) >> 16, 127);
+            dst[2] = std::min<uint32_t>((b * k + 32768) >> 16, 127);
+            dst += 3;
+        }
+    }
+}
 
 template <typename Box, typename Score>
 void LibreYOLO26PostProcessor::parse(dl::TensorBase *box, dl::TensorBase *score, int stride)

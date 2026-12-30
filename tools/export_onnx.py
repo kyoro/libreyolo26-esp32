@@ -3,10 +3,12 @@
 """LibreYOLO26n -> static ONNX that ends at the six raw head convolutions.
 
 Box decoding, sigmoid and NMS are cheap on the CPU and bad for INT8, so they are cut off.
-Usage: export_onnx.py OUT_DIR SIZE [SIZE ...]
+Usage: export_onnx.py OUT_DIR SIZE [SIZE ...] [--weights FILE.pt] [--classes 0,14] [--name n]
+SIZE is one number, or HEIGHTxWIDTH such as 192x256, which fits a 4:3 camera without borders.
+--classes keeps only these classes of the model, in this order.
 """
+import argparse
 import collections
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -14,6 +16,8 @@ import onnx
 from onnx import numpy_helper
 from libreyolo import LibreYOLO
 from onnxsim import simplify
+
+from common import parse_size
 
 HEADS = {f"/box_towers.{i}.2/Conv_output_0": f"box{i}" for i in range(3)}
 HEADS |= {f"/cls_preds.{i}/Conv_output_0": f"score{i}" for i in range(3)}
@@ -37,15 +41,35 @@ def pad_stem(graph, lanes=16):
     del graph.graph.value_info[:]
 
 
-out = Path(sys.argv[1])
-model = LibreYOLO("LibreYOLO26n.pt")
-for size in map(int, sys.argv[2:]):
-    path = model.export(format="onnx", imgsz=size)
-    graph, ok = simplify(onnx.load(path), overwrite_input_shapes={"images": [1, 3, size, size]})
+def keep_classes(graph, classes):
+    """Drop all other output channels of the three class convolutions."""
+    init = {i.name: i for i in graph.graph.initializer}
+    for node in graph.graph.node:
+        if node.output[0].startswith("score"):
+            for name in node.input[1:]:
+                w = numpy_helper.to_array(init[name])
+                init[name].CopyFrom(numpy_helper.from_array(w[classes].copy(), name))
+    for o in graph.graph.output:
+        if o.name.startswith("score"):
+            o.type.tensor_type.shape.dim[1].dim_value = len(classes)
+    del graph.graph.value_info[:]
+
+
+p = argparse.ArgumentParser()
+p.add_argument("out", type=Path), p.add_argument("sizes", nargs="+")
+p.add_argument("--weights", default="LibreYOLO26n.pt")
+p.add_argument("--classes", type=lambda t: [int(c) for c in t.split(",")])
+p.add_argument("--name", default="n")
+a = p.parse_args()
+out = a.out
+model = LibreYOLO(a.weights)
+for size in a.sizes:
+    path = model.export(format="onnx", imgsz=parse_size(size))
+    graph, ok = simplify(onnx.load(path), overwrite_input_shapes={"images": [1, 3, *parse_size(size)]})
     assert ok
     graph = onnx.shape_inference.infer_shapes(graph)
-    cut = out / f"n_{size}.onnx"
-    full = out / f"n_{size}_full.onnx"
+    cut = out / f"{a.name}_{size}.onnx"
+    full = out / f"{a.name}_{size}_full.onnx"
     onnx.save(graph, full)
     onnx.utils.extract_model(str(full), str(cut), ["images"], list(HEADS))
     graph = onnx.load(cut)
@@ -54,6 +78,8 @@ for size in map(int, sys.argv[2:]):
     for o in graph.graph.output:
         o.name = HEADS[o.name]
     pad_stem(graph)
+    if a.classes:
+        keep_classes(graph, a.classes)
     graph = onnx.shape_inference.infer_shapes(graph)
     onnx.checker.check_model(graph)
     onnx.save(graph, cut)
