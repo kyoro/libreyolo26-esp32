@@ -5,7 +5,9 @@ menu "LibreYOLO26 webcam"
         config WEBCAM_MODEL_COCO
             bool "80 COCO classes, 320x320"
         config WEBCAM_MODEL_PERSON_BIRD
-            bool "Only person and bird, 256x192 (faster)"
+            bool "Only person and bird, 320x256"
+        config WEBCAM_MODEL_PERSON_BIRD_FAST
+            bool "Only person and bird, 256x192 (fastest, less accurate)"
     endchoice
     config WEBCAM_WIFI_SSID
         string "WiFi name"

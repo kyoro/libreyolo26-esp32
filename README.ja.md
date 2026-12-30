@@ -43,22 +43,33 @@ ESP32-P4 rev v3.2 (400 MHz、PSRAM 32 MB 250 MHz、Flash 16 MB) で、[`benchmar
 | モデル | 検出 | JPEG デコード / 前処理 / 推論 / 後処理 |
 |:--|--:|--:|
 | COCO 80 クラス、320 × 320 | 約 2.5 回/秒 | 4 / 33 / 約 350 / 4 ms |
-| **人と鳥、256 × 192** | **約 5.4 回/秒** | 4 / 25 / 約 160 / 0.1 ms |
+| 人と鳥、320 × 256 | 約 3.1 回/秒 | 4 / 33 / 約 290 / 0.3 ms |
+| 人と鳥、256 × 192 | 約 5.4 回/秒 | 4 / 25 / 約 160 / 0.1 ms |
 
 推論がベンチマークより遅いのは、USB と WiFi が CPU と PSRAM を分け合うためです。この値はシリアルログのものです。以前の版では、ブラウザ 1 台に約 20 fps の映像が届きました (ネットワークの状態によって変わります)。
 
-## クラスを絞って速くする
+## クラスを絞る
 
-検出したいものが数種類なら、それ専用に学習したモデルのほうが、小さい入力でも精度を保てます。例として**人と鳥**のモデルを入れてあります。使うには、`webcam/` で `idf.py menuconfig` を実行し、*LibreYOLO26 webcam → Model → Only person and bird* を選んで書き込みます。
+**人と鳥**だけを検出するモデルも入れてあります。使うには、`webcam/` で `idf.py menuconfig` を実行し、*LibreYOLO26 webcam → Model* で選んで書き込みます。入力の縦横比をカメラ画像に近づけて、余白の計算を減らしています。
 
-変えたのは 2 点です。人と鳥を中心とする COCO の画像 19,000 枚で追加学習したことと、入力をカメラ画像と同じ縦横比の 256 × 192 にして、余白の計算をなくしたことです。COCO val2017 の 1023 枚 (較正に使っていない鳥の画像 123 枚すべてと、その他 900 枚)、256 × 256、float での精度は次のとおりです。
+| モデル (INT8) | 検出 | 人 AP50 | 鳥 AP50 | しきい値 40% での人: 発見率 / 誤検出 |
+|:--|--:|--:|--:|--:|
+| 80 クラス、320 × 320 | 2.5 回/秒 | 62.3 | 36.1 | 40% / 14 件 |
+| **人と鳥、320 × 256** | 3.1 回/秒 | **64.7** | **41.5** | **48%** / 24 件 |
+| 人と鳥、256 × 192 | **5.4 回/秒** | 61.1 | 33.6 | 47% / 23 件 |
 
-| | 人 AP50 | 鳥 AP50 | mAP 50-95 |
+カメラと同じ 640 × 480 の COCO val2017 の画像 217 枚で測りました。鳥の画像は少ないので、鳥の値は目安です。
+
+**学習データには、ほかの動物も必要でした。** 最初の版は人と鳥だけを学習したため、リスを鳥と間違えました。そこで、リスなどの哺乳類と鳥の写真を加えて学習し直しました。しきい値 40% での結果です。
+
+| モデル (INT8) | 動物の写真で鳥と誤検出 | 写真で見つけた鳥 | 動画: 見つけた鳥 / 誤検出 |
 |:--|--:|--:|--:|
-| 元の重みからほかのクラスを除いたもの | 59.3 | 33.4 | 28.9 |
-| **人と鳥で学習したもの** | **62.9** | **38.0** | **31.3** |
+| 80 クラス、320 × 320 | 404 枚中 25 枚 | 449 羽中 302 羽 | 30 羽中 9 羽 / 12 件 |
+| 最初の版、320 × 256 | 404 枚中 92 枚 | 449 羽中 328 羽 | 30 羽中 19 羽 / 27 件 |
+| **人と鳥、320 × 256** | **404 枚中 5 枚** | **449 羽中 330 羽** | 30 羽中 18 羽 / 4 件 |
+| 人と鳥、256 × 192 | **404 枚中 5 枚** | 449 羽中 316 羽 | 30 羽中 13 羽 / **0 件** |
 
-INT8 にすると mAP 50-95 がさらに 1 ポイントほど下がります (カメラと同じ 640 × 480 の 217 枚で 25.6 → 25.0)。小さい鳥や遠くの鳥は、まだよく見逃します。作り方は[自分のクラスで学習する](#自分のクラスで学習する)にあります。
+写真は、Open Images の検証・テスト用データにあるリス、ほかの小さな哺乳類、鳥です。動画は、鳥、シマリス、リスが映る画面をボードのカメラで撮った 44 フレームで、正解は私たちが付けました。どちらも学習には使っていません。ぶれたり一部が隠れたりしたシマリスは、今も鳥と間違えることがあります。
 
 ## 必要なもの
 
@@ -148,17 +159,19 @@ python tools/evaluate.py models/libreyolo26n_320_s8_p4.native 320 EVAL.txt insta
 
 ## 自分のクラスで学習する
 
-人と鳥のモデルはこの手順で作りました。学習時間は Apple M5 Pro で 48 分です。ほかのクラスにするときは、[`coco_subset.py`](tools/coco_subset.py) の画像の選び方、`--classes`、[`detector.cpp`](webcam/main/detector.cpp) の一覧を変えてください。
+人と鳥のモデルはこの手順で作りました。2 つのモデルは同じ重みで、小さいほうはサイズを 192x256 にします。2 回の学習にかかった時間は、Apple M5 Pro で 48 分と 65 分です。ほかの動物は学習に使うだけで、書き出すモデルからは出力を取り除きます。ほかのクラスにするときは、[`coco_subset.py`](tools/coco_subset.py) と [`animal_subset.py`](tools/animal_subset.py) の画像の選び方、`--classes`、[`detector.cpp`](webcam/main/detector.cpp) の一覧を書き換えてください。
 
 ```bash
 # 環境 1
 python tools/coco_subset.py instances_train2017.json train2017/ DATASET
 python tools/train.py DATASET/data.yaml 256 20 person_bird
-python tools/export_onnx.py OUT_DIR 192x256 --weights runs/person_bird/weights/best.pt --classes 0,14 --name person_bird
+python tools/animal_subset.py instances_train2017.json train2017/ OPEN_IMAGES_DIR DATASET
+python tools/train.py DATASET/data.yaml 320 14 with_animals runs/person_bird/weights/best.pt
+python tools/export_onnx.py OUT_DIR 256x320 --weights runs/with_animals/weights/best.pt --classes 0,14 --name person_bird
 
 # 環境 2
-python tools/quantize.py OUT_DIR/person_bird_192x256.onnx models/libreyolo26n_person_bird_256x192_s8_p4.espdl CALIB.txt 192x256 --int16 heads --tqt 100
-python tools/evaluate.py models/libreyolo26n_person_bird_256x192_s8_p4.native 192x256 EVAL.txt instances_val2017.json --classes 0,14
+python tools/quantize.py OUT_DIR/person_bird_256x320.onnx models/libreyolo26n_person_bird_320x256_s8_p4.espdl CALIB.txt 256x320 --int16 heads --tqt 100
+python tools/evaluate.py models/libreyolo26n_person_bird_320x256_s8_p4.native 256x320 EVAL.txt instances_val2017.json --classes 0,14
 ```
 
 ツールに渡すサイズは「高さx幅」です。
@@ -177,6 +190,7 @@ python tools/evaluate.py models/libreyolo26n_person_bird_256x192_s8_p4.native 19
 - **[Espressif](https://github.com/espressif)**: [ESP-DL](https://github.com/espressif/esp-dl)、[ESP-PPQ](https://github.com/espressif/esp-ppq)、[ESP-IDF](https://github.com/espressif/esp-idf)、[USB UVC ドライバ](https://github.com/espressif/esp-usb)、[ESP-Hosted](https://github.com/espressif/esp-hosted) に。
 - OpenPPL の **[PPQ](https://github.com/OpenPPL/ppq)**: ESP-PPQ の元になったツールです。
 - **[COCO](https://cocodataset.org)**: 学習、較正、評価に使ったデータに。
+- **[Open Images](https://storage.googleapis.com/openimages/web/index.html)** (Google と撮影者のみなさん): リスなどの動物と鳥の写真に。
 - **[ONNX](https://github.com/onnx/onnx)**、[onnxsim](https://github.com/daquexian/onnx-simplifier)、[ONNX Runtime](https://github.com/microsoft/onnxruntime)
 
 モデルを研究などに使う場合は、LibreYOLO26 を引用してください。
@@ -204,4 +218,4 @@ LibreYOLO26 と同じ [Apache-2.0](LICENSE) です。再配布するときは [N
 | usb、usb_host_uvc、esp_hosted、esp_wifi_remote、wifi_remote_over_eppp、eppp_link、esp_serial_slave_link、mdns | Apache-2.0 |
 | ESP-IDF | Apache-2.0 ([一部は別のライセンス](https://docs.espressif.com/projects/esp-idf/en/v5.5.7/esp32p4/COPYRIGHT.html)) |
 
-COCO の画像は含みません。製品名は各権利者のもので、対応関係を示すためにだけ使っています。
+COCO と Open Images の画像は含みません。製品名は各権利者のもので、対応関係を示すためにだけ使っています。

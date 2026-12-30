@@ -11,7 +11,7 @@
 
 static const char *TAG = "detector";
 
-#if CONFIG_WEBCAM_MODEL_PERSON_BIRD
+#if CONFIG_WEBCAM_MODEL_PERSON_BIRD || CONFIG_WEBCAM_MODEL_PERSON_BIRD_FAST
 // The COCO number of each model output, which is what the web page expects.
 static const int CLASSES[] = {0, 14};
 #define COCO_CLASS(c) CLASSES[c]

@@ -43,22 +43,33 @@ Measured on 2026-12-30 with [`benchmark/`](benchmark) on an ESP32-P4 rev v3.2 at
 | Model | Detection | JPEG decode / pre / inference / post |
 |:--|--:|--:|
 | 80 COCO classes, 320 × 320 | about 2.5 per second | 4 / 33 / about 350 / 4 ms |
-| **Person and bird, 256 × 192** | **about 5.4 per second** | 4 / 25 / about 160 / 0.1 ms |
+| Person and bird, 320 × 256 | about 3.1 per second | 4 / 33 / about 290 / 0.3 ms |
+| Person and bird, 256 × 192 | about 5.4 per second | 4 / 25 / about 160 / 0.1 ms |
 
 Inference is slower than in the benchmark because USB and WiFi share the CPU and the PSRAM. These figures come from the serial log. An earlier version sent about 20 fps of video to one browser, which depends on your network.
 
-## Fewer classes, faster
+## Fewer classes
 
-If you only need a few classes, a model trained for them keeps more accuracy at a small input. This repository includes one for **person and bird**. To use it, run `idf.py menuconfig` in `webcam/`, choose *LibreYOLO26 webcam → Model → Only person and bird*, and flash.
+This repository also has models trained only for **person and bird**. To use one, run `idf.py menuconfig` in `webcam/`, choose *LibreYOLO26 webcam → Model*, and flash. Their inputs are closer to the shape of the camera image, so less time goes into borders.
 
-It has two changes: it was trained further on 19 000 COCO images with people and birds, and its input of 256 × 192 has the shape of the camera image, so nothing is spent on borders. On 1023 images of COCO val2017 (all 123 with birds that were not used for calibration, and 900 others), at 256 × 256 in float:
+| Model (INT8) | Detection | Person AP50 | Bird AP50 | Person at 40%: found / false |
+|:--|--:|--:|--:|--:|
+| 80 classes, 320 × 320 | 2.5 per second | 62.3 | 36.1 | 40% / 14 |
+| **Person and bird, 320 × 256** | 3.1 per second | **64.7** | **41.5** | **48%** / 24 |
+| Person and bird, 256 × 192 | **5.4 per second** | 61.1 | 33.6 | 47% / 23 |
 
-| | Person AP50 | Bird AP50 | mAP 50-95 |
+Measured on 217 images of COCO val2017 with the camera's size of 640 × 480. They contain few birds, so the bird numbers are rough.
+
+**Other animals had to be in the training data.** Our first version learned only person and bird, and took squirrels for birds. We added pictures of squirrels, other mammals and more birds, and trained again. At a 40% threshold:
+
+| Model (INT8) | Animal pictures with a false bird | Birds found in pictures | Video: birds found / false |
 |:--|--:|--:|--:|
-| Original weights, other classes removed | 59.3 | 33.4 | 28.9 |
-| **Trained on person and bird** | **62.9** | **38.0** | **31.3** |
+| 80 classes, 320 × 320 | 25 of 404 | 302 of 449 | 9 of 30 / 12 |
+| First version, 320 × 256 | 92 of 404 | 328 of 449 | 19 of 30 / 27 |
+| **Person and bird, 320 × 256** | **5 of 404** | **330 of 449** | 18 of 30 / 4 |
+| Person and bird, 256 × 192 | **5 of 404** | 316 of 449 | 13 of 30 / **0** |
 
-INT8 costs about 1 more point of mAP 50-95 (25.6 → 25.0 on the 217 images with the camera's 640 × 480 size). Small and distant birds are still often missed. [Train your own classes](#train-your-own-classes) shows how it was made.
+The pictures are squirrels, other small mammals and birds from the validation and test sets of Open Images. The video is 44 frames of birds, chipmunks and squirrels, filmed from a screen with the board's camera and labeled by us. Neither was used for training. A blurred or half-hidden chipmunk can still be taken for a bird.
 
 ## What you need
 
@@ -148,17 +159,19 @@ We calibrated with 128 images for 320 px, 96 for 416 (`--n 96`) and 64 for 640 (
 
 ## Train your own classes
 
-This is how the person and bird model was made. Training took 48 minutes on an Apple M5 Pro. For other classes, adapt the choice of images in [`coco_subset.py`](tools/coco_subset.py), `--classes` and the list in [`detector.cpp`](webcam/main/detector.cpp).
+This is how the person and bird models were made. Both use the same weights, for the smaller one use the size 192x256. The two rounds of training took 48 and 65 minutes on an Apple M5 Pro. The other animals are only trained, their outputs are removed from the exported model. For other classes, adapt the choice of images in [`coco_subset.py`](tools/coco_subset.py) and [`animal_subset.py`](tools/animal_subset.py), `--classes` and the list in [`detector.cpp`](webcam/main/detector.cpp).
 
 ```bash
 # Environment 1
 python tools/coco_subset.py instances_train2017.json train2017/ DATASET
 python tools/train.py DATASET/data.yaml 256 20 person_bird
-python tools/export_onnx.py OUT_DIR 192x256 --weights runs/person_bird/weights/best.pt --classes 0,14 --name person_bird
+python tools/animal_subset.py instances_train2017.json train2017/ OPEN_IMAGES_DIR DATASET
+python tools/train.py DATASET/data.yaml 320 14 with_animals runs/person_bird/weights/best.pt
+python tools/export_onnx.py OUT_DIR 256x320 --weights runs/with_animals/weights/best.pt --classes 0,14 --name person_bird
 
 # Environment 2
-python tools/quantize.py OUT_DIR/person_bird_192x256.onnx models/libreyolo26n_person_bird_256x192_s8_p4.espdl CALIB.txt 192x256 --int16 heads --tqt 100
-python tools/evaluate.py models/libreyolo26n_person_bird_256x192_s8_p4.native 192x256 EVAL.txt instances_val2017.json --classes 0,14
+python tools/quantize.py OUT_DIR/person_bird_256x320.onnx models/libreyolo26n_person_bird_320x256_s8_p4.espdl CALIB.txt 256x320 --int16 heads --tqt 100
+python tools/evaluate.py models/libreyolo26n_person_bird_320x256_s8_p4.native 256x320 EVAL.txt instances_val2017.json --classes 0,14
 ```
 
 The tools take sizes as height x width.
@@ -177,6 +190,7 @@ This project is a small layer on top of other people's work. Thank you to:
 - **[Espressif](https://github.com/espressif)**, for [ESP-DL](https://github.com/espressif/esp-dl), [ESP-PPQ](https://github.com/espressif/esp-ppq), [ESP-IDF](https://github.com/espressif/esp-idf), the [USB UVC driver](https://github.com/espressif/esp-usb) and [ESP-Hosted](https://github.com/espressif/esp-hosted)
 - **[PPQ](https://github.com/OpenPPL/ppq)** by OpenPPL, which ESP-PPQ is based on
 - **[COCO](https://cocodataset.org)**, for the data used to train, calibrate and evaluate
+- **[Open Images](https://storage.googleapis.com/openimages/web/index.html)** by Google and its photographers, for the pictures of squirrels, other animals and birds
 - **[ONNX](https://github.com/onnx/onnx)**, [onnxsim](https://github.com/daquexian/onnx-simplifier) and [ONNX Runtime](https://github.com/microsoft/onnxruntime)
 
 If you use the model in your work, please cite LibreYOLO26:
@@ -204,4 +218,4 @@ The build downloads these components. They are not in this repository, and firmw
 | usb, usb_host_uvc, esp_hosted, esp_wifi_remote, wifi_remote_over_eppp, eppp_link, esp_serial_slave_link, mdns | Apache-2.0 |
 | ESP-IDF | Apache-2.0, with [other licenses for some parts](https://docs.espressif.com/projects/esp-idf/en/v5.5.7/esp32p4/COPYRIGHT.html) |
 
-COCO images are not included. Product names belong to their owners and are used only to say what this project works with.
+COCO and Open Images pictures are not included. Product names belong to their owners and are used only to say what this project works with.

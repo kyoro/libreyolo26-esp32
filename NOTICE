@@ -38,6 +38,11 @@ ESP-IDF USB Host UVC class driver
   Copyright Espressif Systems (Shanghai) CO LTD. Apache License, Version 2.0.
   Used: webcam/main/camera.cpp follows its basic_uvc_stream example.
 
+Open Images Dataset V7
+  https://storage.googleapis.com/openimages/web/index.html
+  Annotations by Google LLC, CC BY 4.0. Photos by their authors, listed as CC BY 2.0.
+  Used to train the person_bird models. Not contained here.
+
 The build downloads further components from the ESP Component Registry. They are
 not part of this repository and have their own licenses, see the README.
 
